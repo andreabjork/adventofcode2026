@@ -4,57 +4,59 @@ import (
 	"adventofcode/m/v2/util"
 	"fmt"
 	"strconv"
+	"sort"
 )
 
 func Day1(inputFile string, part int) {
-	zeros, zeroTouches := calc(inputFile)
 	if part == 0 {
-		fmt.Printf("Password: %d\n", zeros)
+		fmt.Printf("ID multiple: %d\n", mostCommon(inputFile))
 	} else {
-		fmt.Printf("Password: %d\n", zeroTouches)
+		fmt.Printf("Password: %d\n", leastCommon(inputFile))
 	}
 }
 
-func calc(inputFile string) (int, int) {
+type KV struct {
+  Key   int
+  Value int
+}
+
+func mostCommon(inputFile string) int {
+	ss := getSupplies(inputFile)
+	return ss[0].Key*ss[1].Key*ss[2].Key
+}
+
+func leastCommon(inputFile string) int {
+	ss := getSupplies(inputFile)
+	n := len(ss)
+	return ss[n-1].Key*ss[n-2].Key*ss[n-3].Key
+}
+
+func getSupplies(inputFile string) []KV {
 	ls := util.LineScanner(inputFile)
 	line, ok := util.Read(ls)
 
-	pos := 50
-	zeros := 0
-	zero_touches := 0
+	count := make(map[int]int)
 	for ok {
-		d, _ := strconv.Atoi(line[1:]) 
-		// Complete rounds always count for extra hits to start with
-		zero_touches += (d - d % 100)/100
-		d = d % 100
-
-		if line[0] == 'L' {
-			pos = pos-d
-
-			if pos < 0 {
-				if pos+d != 0 { // Counts only if we didn't start at 0
-					zero_touches++
-				}
-				pos = pos + 100
-				
-			} else if pos == 0 { 
-				zero_touches++
-			}
+		x, _ := strconv.Atoi(line)
+		if _, ok := count[x]; ok {
+			count[x]++
 		} else {
-			pos = pos+d
-			if pos > 99 {
-				pos = pos - 100
-				zero_touches++
-			}
-		}
-
-		if pos == 0 {
-			zeros++
+			count[x] = 1
 		}
 
 		line, ok = util.Read(ls)
 	}
-	return zeros, zero_touches
+	
+  var supplies []KV
+  for k, v := range count {
+    supplies = append(supplies, KV{k, v})
+  }
+
+  sort.Slice(supplies, func(i, j int) bool {
+    return supplies[i].Value > supplies[j].Value
+  })
+
+	return supplies
 }
 
 

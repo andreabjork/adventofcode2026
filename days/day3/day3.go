@@ -1,73 +1,74 @@
 package day3
 
 import (
-	"fmt"
 	"adventofcode/m/v2/util"
-	"strconv"
+	"fmt"
 )
 
 func Day3(inputFile string, part int) {
 	if part == 0 {
-		fmt.Printf("Voltage sum: %d\n", voltageSum(inputFile, 2))
+		fmt.Printf("Squares in forest: %d\n", squares(inputFile, false))
 	} else {
-		fmt.Printf("Voltage sum: %d\n", voltageSum(inputFile, 12))
+		fmt.Printf("Squares in forest: %d\n", squares(inputFile, true))
 	}
 }
 
-func voltageSum(inputFile string, size int) int {
+func squares(inputFile string, rotation bool) int {
 	ls := util.LineScanner(inputFile)
 	line, ok := util.Read(ls)
-
-	batteries := [][]int{}
+	
+	COLS := len(line)
+	// Populate forest
+	i := 0
+	trees := make(map[int]map[int]*Tree) 
+	forest := []*Tree{}
 	for ok {
-		v := []int{}
-		for _, c := range line { 
-			x, _ := strconv.Atoi(string(c))
-			v = append(v, x)
-		}		
-
-		batteries = append(batteries, v)
+		for j, c := range line {
+			if c == '#' {
+				if _, ok := trees[i]; !ok {
+					trees[i] = make(map[int]*Tree)
+				}
+				t := &Tree{i,j}
+				trees[i][j] = &Tree{i,j}
+				forest = append(forest, t)
+			}
+		}
+		i++
 		line, ok = util.Read(ls)
 	}
+	ROWS := i
 	
-	return findGreatest(&batteries, size)
- }
+	count := 0
+	for _, t := range forest { // for every tree at top-left 
+		 for i := t.i; i < ROWS; i++ {
+			for j := t.j+1; j < COLS; j++ {
+				if s, ok := trees[i][j]; ok && t != s {
+					if !rotation && t.i != s.i { // top-left and top-right need to be in the same row
+						continue
+					}
+					x := s.i - t.i 
+					y := s.j - t.j
 
- func findGreatest(batteries *[][]int, size int) int {
-	sum := 0
-	for _, battery := range *batteries {
-		var x int
-		idx := -1
-		n := size
-		XY := ""
-		for n > 0 {
-			idx, x = max(battery, idx+1, len(battery)-n)
-			n--
-			XY += strconv.Itoa(x)
-		}
-
-		sum += val(XY)
-	}
-
-	return sum
- }
-
- // Returns the (index, value) of the maximum value
- // within battery[i:j] (j included)
- func max(battery []int, i, j int) (int, int) {
-	idx := i
-	m := battery[i]
-	for k := i+1; k <= j; k++ {
-		if battery[k] > m {
-			idx = k
-			m = battery[k]
+					// walk to  bottom right
+					if _, bottomRight := trees[s.i + y][s.j - x]; !bottomRight {
+						continue
+					}
+					// walk to bottom left
+					if _, bottomLeft := trees[s.i + y - x][s.j - x - y]; !bottomLeft {
+						continue
+					}
+					// if we could walk topLeft -> topRigth -> bottomRight -> bottomLeft, then we have a square
+					count++
+				}
+			}
 		}
 	}
+	
+	
+	return count 
+}
 
-	return idx, m
- }
-
- func val(XY string) int {
-	 v, _ := strconv.Atoi(XY)
-	 return v
- }
+type Tree struct {
+	i int // row
+	j int // column
+}

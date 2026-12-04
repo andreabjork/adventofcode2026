@@ -3,59 +3,104 @@ package day2
 import (
 	"adventofcode/m/v2/util"
 	"fmt"
-	"strings"
-	"strconv"
 )
 
 func Day2(inputFile string, part int) {
 	if part == 0 {
-		fmt.Printf("Invalid sum: %d\n", sumInvalid(inputFile, 0))
+		fmt.Printf("Distance: %d\n", distance(inputFile))
 	} else {
-		fmt.Printf("Invalid sum: %d\n", sumInvalid(inputFile, 0))
+		fmt.Printf("Distance after rearranging program: %d\n", distanceRearranged(inputFile))
 	}
 }
 
-func sumInvalid(inputFile string, threshold int) int {
-	ls := util.LineScanner(inputFile)
-	input, _ := util.Read(ls)
-	var ranges []string
 
-	ranges = strings.Split(input, ",")
-		
-	var parts []string 
-	var from, to int
-	sum := 0
-	for _, r := range ranges {
-		parts = strings.Split(r, "-")
-		from, _ = strconv.Atoi(parts[0])
-		to, _  = strconv.Atoi(parts[1])
-		sum += invalids(from, to)
+func distanceRearranged(inputFile string) int {
+	ls := util.LineScanner(inputFile)
+	program, _ := util.Read(ls)
+
+	// this time the order doesn't matter, 
+	// we count all instructions remaining in the program
+	instructions := make(map[rune]int)
+
+	for _, p := range program {
+		if _, ok := instructions[p]; !ok {
+			instructions[p] = 1
+		} else {
+			instructions[p]++
+		}
 	}
 
-	return sum
-} 
+	waypoints := &Waypoint{"roygbv", make(map[rune]map[rune]int)}
 
-func invalids(from int, to int) int {
-	fmt.Printf("Processing %d-%d\n", from, to)
-	m := 0
-	for x := from; x <= to; x++ {
-		s := strconv.Itoa(x)	
-		
-		for splits := 2; splits <= len(s); splits++ {
-			ss := ""
-			if len(s)%splits == 0 {
-				for k := 0; k < splits; k++ {
-					ss += s[:len(s)/splits]
-				}
+	total := 0
+	current := 'r'
+	for _, _ = range program {
+		for i := 0; i < 6; i++ {
+			// find highest value
+			step := waypoints.idxOf(current) - i
+			if step < 0 {
+				step += 6
+			}
 
-				if s == ss {
-					fmt.Printf("%s sequence, %d splits, adding %d to sum\n", s[:len(s)/splits], splits, x)
-					m += x
-					break
-				}
+			next := waypoints.atIdx(step)
+			if instructions[next] > 0 {
+				total += waypoints.dist(current, next)
+				instructions[next]--
+				current = next
+				break
 			}
 		}
 	}
 
-	return m
+	return total
 }
+
+func distance(inputFile string) int {
+	ls := util.LineScanner(inputFile)
+	program, _ := util.Read(ls)
+
+	waypoints := &Waypoint{"roygbv", make(map[rune]map[rune]int)}
+
+	total := 0
+	current := 'r'
+	for _, next := range program {
+		total += waypoints.dist(current, next)
+
+		current = next
+	}
+
+	return total
+}
+
+type Waypoint struct {
+	rep string
+	distt map[rune]map[rune]int
+}
+
+func (w *Waypoint) idxOf(r rune) int {
+	for i, rr := range w.rep {
+		if r == rr {
+			return i
+		}
+	}
+	return 0
+}
+
+func (w *Waypoint) atIdx(i int) rune {
+	return rune(w.rep[i])
+}
+
+func (w *Waypoint) dist(a rune, b rune) int {
+	from := w.idxOf(a)
+	to := w.idxOf(b)
+
+	var d int
+	if to > from {
+		d = to - from
+	} else {
+		d = len(w.rep) - from + to
+	}	
+
+	return d
+}
+
