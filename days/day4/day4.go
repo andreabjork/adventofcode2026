@@ -36,8 +36,9 @@ func instructions(inputFile string, cutWhitespace bool) int {
 	return instructions
  }
 
- // computes the minimum k required, doesn't actually 
- // try to print the barcode
+ // checking whether a repeating pattern of length k generates the barcode 
+ // doesn't require knowing or sliding the window itself
+ // it only requires checking whether characters k steps apart agree
 func compute(barcode string) int {
 
 	// Take string A B C _ _ _ F and shift it k spaces
@@ -48,6 +49,7 @@ func compute(barcode string) int {
 	// clash[k] = true if a shift of k, 2*k, 3*k,... produces a clash
 	clash := make(map[int]bool)
 	MIN := len(barcode)	
+	// TODO FFT (NTT) to compute this shift faster
 	// shift k
 	for k := 1; k < len(barcode); k++ {
 		clash[k] = false
