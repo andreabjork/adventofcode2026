@@ -1,8 +1,6 @@
 package day5
 
 import (
-	"adventofcode/m/v2/util"
-	"bufio"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,105 +8,92 @@ import (
 
 func Day5(inputFile string, part int) {
 	if part == 0 {
-		fmt.Printf("Fresh: %d\n", countFresh(inputFile, true))
+		fmt.Printf("Microwave sum 3 presses: %d\n", calculate(inputFile, false))
 	} else {
-		fmt.Printf("Fresh: %d\n", countFresh(inputFile, false))
+		fmt.Printf("Microwave sum all: %d\n", calculate(inputFile, true))
 	}
 }
 
-type Interval struct {
-	from, to int
-	merged bool
-}
-
-func countFresh(inputFile string, withIngredients bool) int {
-	ls := util.LineScanner(inputFile)
-	line, ok := util.Read(ls)
-
-	intervals := []*Interval{}
-	for ok {
-		// Continue parsing ingredients
-		if line == "" {
-			break
-		}
-		// Parse ranges
-		parts := strings.Split(line, "-")
-		from, _ := strconv.Atoi(parts[0])
-		to, _ := strconv.Atoi(parts[1])
-
-		intervals = append(intervals, &Interval{from, to, false})
-
-		line, ok = util.Read(ls)
-	}
-
-	// Extend every interval as much as possible
-	for _, iv := range intervals {
-		extendInterval(iv, intervals)
-	}
+func calculate(inputFile string, unlimited bool) int {
+	microwave := parse(inputFile)
 	
-	if withIngredients {
-		return checkIngredients(intervals, ls)
-	} else {
-		return sumIntervals(intervals)
-	}
-}
-
-func extendInterval(i *Interval, intervals []*Interval) {
-	if i.merged {
-		return
-	}
-	for true {
-		from, to := i.from, i.to
-		for _, j := range intervals {
-			if i == j || j.merged {
-				continue
-			}
-
-			if i.from >= j.from && i.from <= j.to { // i.from is contained in interval j
-				i.from = j.from
-				j.merged = true 
-			} 
-
-			if i.to <= j.to && i.to >= j.from { // i.to is contained in interval j
-				i.to = j.to
-				j.merged = true
+	seen := make(map[int]int)
+	if !unlimited {
+		for _, op := range microwave {
+			for _, opp := range microwave {
+				for _, oppp := range microwave {
+					x := oppp(opp(op(0)))
+					seen[x]++
+				}
 			}
 		}
-
-		if from == i.from && to == i.to {
-			// If we made a whole iteration without any change, we're done
-			break 
+	} else {
+		queue := &Queue{[]int{0}}
+		seen[0] = 1
+		for ele, ok := queue.pop(); ok; ele, ok = queue.pop() {
+			for _, op := range microwave {
+				x := op(ele)
+				if x > 9999 {
+					continue
+				}
+				seen[x]++
+				if seen[x] == 1 {
+					queue.push(x)
+				}
+			}
 		}
 	}
 	
-}
 
-func checkIngredients(intervals []*Interval, ls *bufio.Scanner) int {
-	line, ok := util.Read(ls)
-	fresh := 0
-	for ok {
-		x, _ := strconv.Atoi(line)
-		for _, iv := range intervals {
-			if !iv.merged && x >= iv.from && x <= iv.to {
-				fresh++
-				break	
-			}
-		}
-
-		line, ok = util.Read(ls)
-	}
-	return fresh
-}
-
-
-func sumIntervals(intervals []*Interval) int {
 	sum := 0
-	for _, iv := range intervals {
-		if !iv.merged {
-			fmt.Printf("%d %d\n", iv.from, iv.to)
-			sum += iv.to-iv.from+1
-		}
+	for k, _ := range seen {
+		sum += k
 	}
 
-	return sum
+	return sum 
+ }
+
+ // Is this the best parser you've ever seen?
+ func parse(inputFile string) map[string]func(a int) int {
+	if strings.Contains(inputFile, "0.txt") {
+		return map[string]func(a int) int {
+			"[oct]": func(a int) int { x, _ := strconv.Atoi(strconv.FormatInt(int64(a), 8)); return x},
+			"[1->9]": func(a int) int { s := strconv.Itoa(a); s = strings.ReplaceAll(s, "1", "9"); x, _ := strconv.Atoi(s); return x },
+			"[bksp]": func(a int) int { x := strconv.Itoa(a); y, _ := strconv.Atoi(x[:len(x)-1]); return y},
+			"[/2]": func(a int) int { return a/2 },
+			"[9]": func(a int) int { x, _ := strconv.Atoi(strconv.Itoa(a) + "9"); return x },
+			"[*9]": func(a int) int { return a*9 }}
+	} else {
+		return map[string]func(a int) int {
+		"[oct]": func(a int) int { x, _ := strconv.Atoi(strconv.FormatInt(int64(a), 8)); return x},
+		"[0->7]": func(a int) int { s := strconv.Itoa(a); s = strings.ReplaceAll(s, "0", "7"); x, _ := strconv.Atoi(s); return x },
+		"[1->9]": func(a int) int { s := strconv.Itoa(a); s = strings.ReplaceAll(s, "1", "9"); x, _ := strconv.Atoi(s); return x },
+		"[bksp]": func(a int) int { x := strconv.Itoa(a); y, _ := strconv.Atoi(x[:len(x)-1]); return y},
+		"[*9]": func(a int) int { return a*9 },
+		"[/2]": func(a int) int { return a/2 },
+		"[4]": func(a int) int { x, _ := strconv.Atoi(strconv.Itoa(a) + "4"); return x },
+		"[9]": func(a int) int { x, _ := strconv.Atoi(strconv.Itoa(a) + "9"); return x },
+		"[*8]": func(a int) int { return a*8 }}
+	}
+ }
+
+type Queue struct {
+	list []int
+}
+
+func (q *Queue) push(a int) {
+	q.list = append(q.list, a)
+}
+
+func (q *Queue) pop() (int, bool) {
+	if len(q.list) == 0 {
+		return -1, false
+	}
+	x := q.list[0]
+	if len(q.list) == 1 {
+		q.list = []int{}
+	} else {
+		q.list = q.list[1:]
+	}
+	return x, true
 }
