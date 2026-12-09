@@ -3,109 +3,131 @@ package day8
 import (
 	"adventofcode/m/v2/util"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 func Day8(inputFile string, part int) {
 	if part == 0 {
-		fmt.Printf("Antenodes: %d\n", solve(inputFile, false))
+		fmt.Printf("Password: %s\n", password(inputFile, 0))
 	} else {
-		fmt.Printf("Antenodes: %d\n", solve(inputFile, true))
+		fmt.Printf("Password at offset: %s\n", password(inputFile, 100000000000000))
 	}
 }
 
-func solve(inputFile string, repeat bool) int {
+func password(inputFile string, OFFSET int) string {
 	ls := util.LineScanner(inputFile)
-	line, ok := util.Read(ls)
-
-	grid := &Grid{
-		make(map[int]map[int]rune),
-		make(map[int]map[int]rune),
-		0,
-	}
-	antennas := make(map[rune][]*Point)
-	i, j := 0,0
-	for ok {
-		j = 0
-		for _, c := range line {
-			if grid.g[i] == nil {
-				grid.g[i] = make(map[int]rune)
-			}
-			grid.g[i][j] = c
-			if c != '.' {
-				antennas[c] = append(antennas[c], &Point{i,j})
-			}
-			j++
-		}
-		i++
-		line, ok = util.Read(ls)
-	}
-
-	grid.placeAntenodes(antennas, repeat)
-	return grid.antenodeCount
+	seedInput, _ := util.Read(ls)
+	startInput, _ := util.Read(ls)
+	lengthInput, _ := util.Read(ls)
+	seed := strings.Split(seedInput, ": ")[1]
+	start, _ := strconv.Atoi(strings.Split(startInput, ": ")[1])
+	length, _ := strconv.Atoi(strings.Split(lengthInput, ": ")[1])
+	
+	p := createPassword(seed, start-1+OFFSET, length)
+	return p.compute()
 }
 
-type Point struct {
-	x, y int
+type Password struct {
+	seed string
+	start int
+	length int
+	SUMS []int
 }
 
-type Grid struct {
-	g map[int]map[int]rune
-	antenodes map[int]map[int]rune
-	antenodeCount int
-}
+func createPassword(seed string, start int, length int) *Password {
+	p := &Password{seed, start, length, []int{0}}
 
-func (g *Grid) placeAntenodes(antennas map[rune][]*Point, repeat bool) {
-	for _, signal := range(antennas) {
-		// Connect a line through every 2 antennas and add the antenodes:
-		for i := 0; i < len(signal); i++ {
-			for j := i+1; j < len(signal); j++ {
-				g.placeAlongLine(signal[i], signal[j], repeat)	
-			}
-		}
-	}
-}
-
-// Places antinodes along the line {from; to}. If repeat, it
-// repeats the antenna placements further along.
-func (g *Grid) placeAlongLine(from, to *Point, repeat bool) {
-	dx := to.x-from.x
-	dy := to.y-from.y
-
-	if repeat {
-		g.addAntenode(from)
-	}
-	fromX, fromY := from.x, from.y
-	for fromX-dx >= 0 && fromX-dx < len(g.g) && fromY-dy >= 0 && fromY-dy < len(g.g[fromX]) {
-		g.addAntenode(&Point{fromX-dx, fromY-dy})
-
-		if !repeat {
+	// Construct sums to be > p.start+length
+	k := 1
+	for true {
+		p.SUMS = append(p.SUMS, p.SUMS[k-1]+k)
+		
+		if p.SUMS[k] > p.start+p.length {
 			break
 		}
-		fromX = fromX-dx
-		fromY = fromY-dy
+		
+		k++
+	}
+	return p
+}
+
+func (p *Password) compute() string {
+	pw := ""
+	for n := p.start; n < p.start+p.length; n++{
+		pw = pw + p.M(n)
 	}
 
-	if repeat {
-		g.addAntenode(to)
+	return pw
+}
+
+// Returns the rune at index i
+func (p *Password) M(n int) string {
+	// 0 <= n < len(p.seed) returns directly from the seed
+	if n < len(p.seed) {
+		return string(p.seed[n])
 	}
-	toX, toY := to.x, to.y
-	for toX+dx >= 0 && toX+dx < len(g.g) && toY+dy >= 0 && toY+dy < len(g.g[toX]) {
-		g.addAntenode(&Point{toX+dx, toY+dy})
-		if !repeat {
-			break
+
+	/**
+	for any k, n 
+	where n = len(seed) + sum_up_to(k) - 1 - c
+	and 0 <= c < 6
+	then
+		M(n) = M(k-1+c)
+	**/
+	for k, sum := range p.SUMS { // Find k
+		if n <= len(p.seed) + sum - 1 && n > len(p.seed) + p.SUMS[k-1] - 1 {
+			for c := 0; c < k; c++ { // Find c
+				if n == len(p.seed) + sum - 1 - c {
+					return p.M(k-1+c)
+				}
+			}	
 		}
-		toX = toX+dx
-		toY = toY+dy
 	}
+
+	return "ERR"
 }
 
-func (g *Grid) addAntenode(p *Point) {
-	if g.antenodes[p.x] == nil {
-		g.antenodes[p.x] = make(map[int]rune)
-	}
-	// We add an antenode only if it wasn't added before 
-	if g.antenodes[p.x][p.y] != '#' {
-		g.antenodes[p.x][p.y] = '#'
-		g.antenodeCount++
-	}
-}
+/**
+seed = abcde
+M(0) = a, M(1) = b, ...
+
+k = 1                  5+1 = 6 (-1) = 5
+M(5) = M(0) (k-1)
+
+k = 2                  5+1+2 = 8 (-1) = y 
+M(7) = M(1) (k-1)
+M(6) = M(2) 
+
+k = 3  								 5+1+2+3 = 11 (-1) = 10
+M(10) = M(2)
+M(9) = M(3)
+M(8) = M(4)
+
+k = 4									 5+1+2+3+4 = 15 (-1) = 14
+M(14) = M(3)
+M(13) = M(4)
+M(12) = M(5)
+M(11) = M(6)
+
+k = 5  								 5+1+2+3+4+5 = 20 (-1) = 19
+M(19) = M(4)
+M(18) = M(5)
+M(17) = M(6)
+M(16) = M(7)
+M(15) = M(8)
+
+k = 6                  5+1+2+3+4+5+6 = 26 (-1) = 25
+M(25) = M(5)
+M(24) = M(6)
+M(23) = M(7)
+M(22) = M(8)
+M(21) = M(9)
+M(20) = M(10)
+
+for any k, n 
+where n = len(seed) + sum_up_to(k) -1 - c
+and 0 < c < 6
+then
+	M(n) = M(k-1+c)
+*/

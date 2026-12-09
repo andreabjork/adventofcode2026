@@ -3,284 +3,193 @@ package day7
 import (
 	"adventofcode/m/v2/util"
 	"fmt"
+	"regexp"
 	"strconv"
-	"strings"
-	"sort"
 )
 
 func Day7(inputFile string, part int) {
 	if part == 0 {
-		fmt.Printf("Largest area: %d\n", findLargest(inputFile, false))
+		fmt.Printf("SHOVEL: %s\n", findItem(inputFile, "SHOVEL"))
 	} else {
-		fmt.Printf("Largest area: %d\n", findLargest(inputFile, true))
+		fmt.Printf("X: %d\n", findItem(inputFile, "X"))
 	}
 }
 
-type Point struct {
-	x, y int
-}
-
-type Segment struct {
-	p, q *Point
-}
-
-type Box struct {
-	p, q *Point
-	area int
-}
-
-type Polygon struct {
-	vertSegments []*Segment
-	horizSegments []*Segment
-	memo map[int]map[int]bool 
-}
-
-var MAX int
-
-func findLargest(inputFile string, areaContained bool) int {
+func findItem(inputFile string, item string) string {
 	ls := util.LineScanner(inputFile)
 	line, ok := util.Read(ls)
-
-	pts := []*Point{}
+	
+	// Parse instructions
+	ins := &Instruction{make(map[string]func() (int, int, bool)),make(map[string][]func() (int, int, bool)),&Queue{[]string{}}}
 	for ok {
-		parts := strings.Split(line, ",")
-		x, _ := strconv.Atoi(parts[0])
-		y, _ := strconv.Atoi(parts[1])
-		if x > MAX {
-			MAX = x
-		}
-		pts = append(pts, &Point{x, y})
+		ins.parse(line)
 		line, ok = util.Read(ls)
 	}
 	
-	pgn, boxes := uncontained(pts)
-	if areaContained {
-		return pgn.maxContained(boxes)
-	} 
-		
-	return boxes[0].area
-}
-
-func uncontained(pts []*Point) (*Polygon, []*Box) {
-	pgn := makePolygon(pts)
-	boxes := []*Box{}
-	max := 0
-	for i := 0; i < len(pts); i++ {
-		for j := 0; j < len(pts); j++ {
-			if i == j {
-				continue
+	fmt.Println("LENGTH OF QUEUE", len(ins.queue.keys))
+	known := make(map[string]*Point)
+	length := len(ins.queue.keys)
+	stalled := 0
+	for A, ok := ins.queue.pop(); ok; A, ok = ins.queue.pop() {
+		if _, yes := known[A]; !yes {
+			if x, y, okk := ins.get(A); okk {
+				known[A] = &Point{x, y}
+			} else {
+				ins.queue.push(A)
 			}
-			A := area(pts[i], pts[j])
-			boxes = append(boxes, &Box{pts[i],pts[j], A})
-			if A > max {
-				max = A
-			}
-		}
-	}
-
-	sort.Slice(boxes, func(i, j int) bool {
-		return boxes[i].area > boxes[j].area
-	})
-
-	return pgn, boxes
-}
-
-// ..............
-// .......#XXX#..
-// .......X...X..
-// ..#XXXX#...X..
-// ..X........X..
-// ..#XXXXXX#.X..
-// .........X.X..
-// .........#X#..
-// ..............
-func (pgn *Polygon) maxContained(boxes []*Box) int {
-	for i, b := range boxes { // This is sorted in descending order
-		 fmt.Printf("%d/%d\n", i, len(boxes))
-		 if pgn.containsBox(b.p, b.q) {
-			 return b.area // Break on the first box we find because it's the largest
-		 }
-	}
-	return -1
-}
-
-func makePolygon(pts []*Point) *Polygon {
-	vertSegments := []*Segment{}
-	horizSegments := []*Segment{}
-	for i := 0; i < len(pts)-1; i++ {
-		if pts[i].x == pts[i+1].x { // Vertical segment, matching x
-			vertSegments = append(vertSegments, &Segment{pts[i], pts[i+1]})
-		} else {
-			horizSegments = append(horizSegments, &Segment{pts[i], pts[i+1]})
-		}
-	}
-
-	if pts[len(pts)-1].x == pts[0].x { // Vertical segment, matching x
-		vertSegments = append(vertSegments, &Segment{pts[len(pts)-1], pts[0]})
-	} else {
-		horizSegments = append(horizSegments, &Segment{pts[len(pts)-1], pts[0]})
-	}
-	
-	return &Polygon{
-		vertSegments: vertSegments, 
-		horizSegments: horizSegments, 
-		memo: make(map[int]map[int]bool),
-	}
-}
-
-func (pgn *Polygon) containsBox(p *Point, q *Point) bool {
-  // First check the other two corners for fast exit
-	a := &Point{p.x, p.y}
-	b := &Point{p.x, q.y}
-	c := &Point{q.x, p.y}
-	d := &Point{q.x, q.y}
-
-	if !pgn.containsSegment(&Segment{a,b}) || 
-	!pgn.containsSegment(&Segment{b,c}) || 
-	!pgn.containsSegment(&Segment{c,d}) || 
-	!pgn.containsSegment(&Segment{d,a}) {
-		return false
-	} 
-
-	//t = &Point{q.x, p.y}
-	//if !pgn.contains(t) {
-	//	return false
-	//}
-
-	//startX,startY := p.x, p.y
-	//endX,endY := q.x, q.y
-	//if p.x > q.x {
-	//	startX  = q.x
-	//	endX = p.x
-	//} 
-	//if p.y > q.y {
-	//	startY = q.y
-	//	endY = p.y
-	//}
-
-	//for x := startX ; x <= endX; x++ {
-	//	for y := startY ; y <= endY; y++ {
-	//		if !pgn.contains(&Point{x,y}) {
-	//			return false
-	//		}
-	//	}
-	//}  
-
-	return true
-}
-
-// Checks if a vertical or horizontal segment is contained
-func (pgn *Polygon) containsSegment(s *Segment) bool {
-	if s.p.x == s.q.x  { // Process vertical segments
-		startY := s.p.y
-		endY := s.q.y
-		if s.p.y > s.q.y {
-			startY = s.q.y
-			endY = s.p.y
-		}
-		for y := startY; y <= endY; y++ {
-			if !pgn.contains(&Point{s.p.x,y}) {
-				return false
-			}
-		}
-	} else { // horizontal segments
-		startX := s.p.x 
-		endX := s.q.x
-		if s.p.x > s.q.x {
-			startX = s.q.x
-			endX = s.p.x
-		}
-		for x := startX; x <= endX; x++ {
-			if !pgn.contains(&Point{x,s.p.y}) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// true if p is inside the polygon bounded by pts
-func (pgn *Polygon) contains(p *Point) bool {
-	if _, ok := pgn.memo[p.x]; ok {
-		if c, ok := pgn.memo[p.x][p.y]; ok {
-			return c
 		} 
-	}
-
-	ints := 0
-	// We walk to the right from p always and check how many intersects it makes
-	// to segment
-	for k := 0; p.x+k <= MAX; k++ {
-		for _, s := range pgn.vertSegments {
-			if s.onSegment(&Point{p.x + k, p.y}) {
-				if k == 0 {
-					pgn.memorize(p.x+k,p.y, true)
-					return true // p is on one of the segments
-				}
-				ints++ // a line from p to the right intersects with one of the segments
-			}
+		if len(ins.queue.keys) == length {
+			stalled++
+		} else {
+			length = len(ins.queue.keys)
+			stalled = 0
 		}
-
-		// Check also if any is on horizontal segments
-		if k == 0 {
-			for _, s := range pgn.horizSegments {
-				if s.onSegment(&Point{p.x, p.y}) {
-					pgn.memorize(p.x,p.y, true)
-					return true
-				}
-			}
+		
+		if stalled > 500 {
+			break
 		}
 	}
 
-	if ints%2 == 0 { // even number of intersects -> point is outside
-		pgn.memorize(p.x,p.y, false)
-		return false
+	return fmt.Sprintf("%d,%d\n", known[item].x, known[item].y)
+ }
+
+
+// ================= PARSING & HELPER FUNCTIONS ====================
+func (ins *Instruction) parse(line string) {
+	location := `^([A-Z]+) is at (\d+),(\d+)$`
+	relativeLocation := `^([A-Z]+) is ([+-]?\d+),([+-]?\d+) from ([A-Z]+)$`
+	between := `^([A-Z]+) is between ([A-Z]+) and ([A-Z]+)$`
+
+	regs := map[int]*regexp.Regexp{
+		0: regexp.MustCompile(location),
+		1: regexp.MustCompile(relativeLocation),
+		2: regexp.MustCompile(between),
+	}
+
+	for key, re := range regs {
+		matches := re.FindStringSubmatch(line)
+		if matches == nil || len(matches) == 0 {
+			continue
+		}
+
+		if key == 0 { // exact location
+			letter := matches[1]
+			x, _ := strconv.Atoi(matches[2])
+			y, _ := strconv.Atoi(matches[3])
+			ins.direct[letter] = ins.at(x, y)
+			
+			ins.queue.push(letter)
+		} else if key == 1 { // A is x,y from B
+			A := matches[1]
+			x, _ := strconv.Atoi(matches[2])
+			y, _ := strconv.Atoi(matches[3])
+			B := matches[4]
+			ins.direct[A] = ins.from(x, y, B)
+			// inferred: B is -x,-y from A
+			ins.inferred[B] = append(ins.inferred[B], ins.from(-x,-y, A))
+			ins.queue.push(A)
+			ins.queue.push(B)
+		} else if key == 2 { // A is between B and C
+			A := matches[1]
+			B := matches[2]
+			C := matches[3]
+			
+			// B -> A -> C
+			ins.direct[A] = ins.between(B, C)
+			ins.queue.push(A)
+			ins.queue.push(B)
+			ins.queue.push(C)
+
+			ins.inferred[B] = append(ins.inferred[B], ins.through(C, A))
+			ins.inferred[C] = append(ins.inferred[C], ins.through(B, A))
+		}
+	}
+	return
+} 
+
+type Instruction struct {
+	direct map[string]func() (int, int, bool)// loc[X] = an expression for the location of X
+	inferred map[string][]func() (int, int, bool)// loc[X] = an expression for the location of X
+	queue *Queue
+}
+
+
+func (ins *Instruction) get(X string) (int, int, bool) {
+	if op, ok := ins.direct[X]; ok {
+		return op()
+	} 
+
+	for len(ins.inferred[X]) > 0 {
+		x, y, ok := ins.inferred[X][0]()
+		
+		if len(ins.inferred[X]) == 1 {
+			ins.inferred[X] = []func() (int, int, bool){}
+		} else {
+			ins.inferred[X] = ins.inferred[X][1:]
+		}
+		if ok {
+			return x, y, ok
+		}	
+	}
+
+	return 0, 0, false
+}
+
+func (ins *Instruction) at(x int, y int) func() (int, int, bool) {
+	return func() (int, int, bool) { 
+		//fmt.Println("At ", x, y)
+		return	x, y, true 
+	}
+}
+
+func (ins *Instruction) from(x int, y int, from string) func() (int, int, bool) {
+	return func() (int, int, bool) {
+		//fmt.Println("From ", from)
+		X, Y, ok := ins.get(from)
+		return X+x, Y+y, ok
+	}
+}
+
+func (ins *Instruction) between(from string, to string) func() (int, int, bool) {
+	return func() (int, int, bool) {
+		A, B, ok := ins.get(from)
+		C, D, okk := ins.get(to)
+		return (A+C)/2, (B+D)/2, ok && okk
+	}
+}
+
+func (ins *Instruction) through(from string, to string) func() (int, int, bool) {
+	return func() (int, int, bool) {
+		A, B, ok := ins.get(from)
+		C, D, okk := ins.get(to)
+		// we go through from->to and then equal distance from->to->next
+		return C+(C-A), D+(D-B), ok && okk
+	}
+}
+
+// FOR PART 2 
+type Point struct {
+	x int 
+	y int	
+}
+
+type Queue struct {
+	keys []string // list of Keys in the queue
+}
+
+func (q *Queue) push(a string) {
+	q.keys = append(q.keys, a)
+}
+
+func (q *Queue) pop() (string, bool) {
+	if len(q.keys) == 0 {
+		return "-", false
+	}
+	x := q.keys[0]
+	if len(q.keys) == 1 {
+		q.keys = []string{}
 	} else {
-		pgn.memorize(p.x,p.y, true)
-		return true
+		q.keys = q.keys[1:]
 	}
-}
-
-func (pgn *Polygon) memorize(x,y int, contained bool) {
-	if _, ok := pgn.memo[x]; !ok {
-		pgn.memo[x] = make(map[int]bool)
-	}
-	pgn.memo[x][y] = contained
-}
-
-func (s *Segment) onSegment(p *Point) bool {
-	if s.p.x == s.q.x && p.x == s.p.x { // Vertical segment, matching x
-		from := s.p.y
-		to := s.q.y
-		if from > to {
-			from = s.q.y
-			to = s.p.y
-		}
-
-		for y := from; y <= to; y++ {
-			if p.y == y {
-				return true
-			}
-		}
-	}
-	
-	if s.p.y == s.q.y && p.y == s.p.y { // Horizontal segment, matching y
-		from := s.p.x
-		to := s.q.x
-		if from > to {
-			from = s.q.x
-			to = s.p.x
-		}
-
-		for x := from; x <= to; x++ {
-			if p.x == x {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func area(p *Point, q *Point) int {
-	return (util.Abs(p.x-q.x) + 1) * (util.Abs(p.y-q.y) + 1)
+	return x, true
 }

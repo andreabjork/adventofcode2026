@@ -2,206 +2,236 @@ package day9
 
 import (
 	"fmt"
-	"strconv"
 	"adventofcode/m/v2/util"
-	"strings"
-	"sort"
 )
 
 func Day9(inputFile string, part int) {
 	if part == 0 {
-		fmt.Printf("Largest area: %d\n", findLargest(inputFile, false))
+		fmt.Printf("Printing cost: %d\n", traceboard(inputFile))
 	} else {
-		fmt.Printf("Largest area: %d\n", findLargest(inputFile, true))
+		fmt.Printf("Placeholder: %d\n", traceboard(inputFile))
 	}
 }
 
-var MAX int // Tracks the largest X-index
-func findLargest(inputFile string, areaContained bool) int {
+func traceboard(inputFile string) int {
 	ls := util.LineScanner(inputFile)
 	line, ok := util.Read(ls)
+	
+	g := &Grid{make(map[int]map[int]*Cell)}
+	// Queue of broken cells
+	queue := &Queue{[]*Cell{}}
 
-	pts := []*Point{}
+	// Parse into grid
+	row := 0
 	for ok {
-		parts := strings.Split(line, ",")
-		x, _ := strconv.Atoi(parts[0])
-		y, _ := strconv.Atoi(parts[1])
-		if x > MAX {
-			MAX = x
+		for col, r := range line {
+			c := &Cell{r, row, col}
+			
+			if _, ok := g.grid[row]; !ok {
+				g.grid[row] = make(map[int]*Cell)
+			}
+
+			g.grid[row][col] = c
+
+			if c.r == '.' {
+				queue.push(c)
+			}
 		}
-		pts = append(pts, &Point{x, y})
+
+		row++
 		line, ok = util.Read(ls)
 	}
 	
-	pgn, boxes := uncontained(pts)
-	if areaContained {
-		return pgn.maxContained(boxes)
-	} 
-		
-	return boxes[0].area()
-}
+	g.print()
 
-// Returns the polygon and all boxes in a sorted list, by descending area
-func uncontained(pts []*Point) (*Polygon, []*Box) {
-	pgn := makePolygon(pts)
-	boxes := []*Box{}
-	max := 0
-	for i := 0; i < len(pts); i++ {
-		for j := 0; j < len(pts); j++ {
-			if i == j {
-				continue
-			}
-			b := &Box{pts[i],pts[j]}
-			boxes = append(boxes, b)
-			if b.area() > max {
-				max = b.area() 
+	N := len(queue.cells)
+	i := 0
+	for true {
+		if c, ok := queue.pop(); ok {
+			if !g.fix(c) { // attempt to fix or push back to the queue 
+				queue.push(c)
 			}
 		}
-	}
 
-	sort.Slice(boxes, func(i, j int) bool {
-		return boxes[i].area() > boxes[j].area()
-	})
-
-	return pgn, boxes
-}
-
-// =======
-// POLYGON 
-// =======
-type Polygon struct {
-	vertSegments []*Segment
-	horizSegments []*Segment
-	memo map[int]map[int]bool 
-}
-
-func makePolygon(pts []*Point) *Polygon {
-	vertSegments := []*Segment{}
-	horizSegments := []*Segment{}
-	for i := 0; i < len(pts)-1; i++ {
-		if pts[i].x == pts[i+1].x { // Vertical segment, matching x
-			vertSegments = append(vertSegments, &Segment{pts[i], pts[i+1]})
-		} else {
-			horizSegments = append(horizSegments, &Segment{pts[i], pts[i+1]})
+		if i == N && N == len(queue.cells) {
+			// if we went through the entire queue and pushed every element back,
+			// we have stalled
+			break
+		} else if i == N {
+			i = 0
+			N = len(queue.cells)
 		}
-	}
-
-	if pts[len(pts)-1].x == pts[0].x { // Vertical segment, matching x
-		vertSegments = append(vertSegments, &Segment{pts[len(pts)-1], pts[0]})
-	} else {
-		horizSegments = append(horizSegments, &Segment{pts[len(pts)-1], pts[0]})
+		i++
 	}
 	
-	return &Polygon{
-		vertSegments: vertSegments, 
-		horizSegments: horizSegments, 
-		memo: make(map[int]map[int]bool),
-	}
+	g.print()
+
+	return g.calculateCost()
 }
 
-// ..............
-// .......#XXX#..
-// .......X...X..
-// ..#XXXX#...X..
-// ..X........X..
-// ..#XXXXXX#.X..
-// .........X.X..
-// .........#X#..
-// ..............
-func (pgn *Polygon) maxContained(boxes []*Box) int {
-	for i, b := range boxes { // This is sorted in descending order
-		 fmt.Printf("%d/%d\n", i, len(boxes))
-		 if pgn.containsBox(b.p, b.q) {
-			 return b.area() // Break on the first box that is contained because the list is sorted
-		 }
-	}
-	return -1
+type Grid struct {
+	grid map[int]map[int]*Cell
 }
 
-func (pgn *Polygon) containsBox(p *Point, q *Point) bool {
-	 fmt.Printf("--------------- Check box %+v to %+v\n", p, q)
-  // We simply check if any point on the box border lies 
-	// outside the polygon
-	a := &Point{p.x, p.y} 
-	b := &Point{p.x, q.y}
-	c := &Point{q.x, p.y}
-	d := &Point{q.x, q.y}
-
-	if !pgn.containsSegment(&Segment{a,b}) || 
-	!pgn.containsSegment(&Segment{b,c}) || 
-	!pgn.containsSegment(&Segment{c,d}) || 
-	!pgn.containsSegment(&Segment{d,a}) {
-		return false
-	} 
-
-	return true
-}
-
-func (pgn *Polygon) onBorder(p *Point) bool {
-	for _, s := range pgn.horizSegments { // y is fixed
-		if p.y == s.p.y && ((p.x >= s.p.x && p.x <= s.q.x) || (p.x <= s.p.x && p.x >= s.q.x)) {
-			return true
+func (g *Grid) calculateCost() int {
+	cost := 0
+	for i := 0; i < len(g.grid); i++ {
+		for j := 0; j < len(g.grid[i]); j++ {
+			cost += g.grid[i][j].cost()
 		}
-	} 
+	}
 
-	for _, s := range pgn.vertSegments {  // x is fixed
-		if p.x == s.p.x && ((p.y >= s.p.y && p.y <= s.q.y) || (p.y <= s.p.y && p.y >= s.q.y)) {
-			return true
+	return cost
+}
+
+func (g *Grid) print() {
+	for i := 0; i < len(g.grid); i++ {
+		for j := 0; j < len(g.grid[i]); j++ {
+			fmt.Printf("%s", string(g.grid[i][j].r))
 		}
+		fmt.Printf("\n")
+	}
+
+	fmt.Println()
+
+	return
+}
+
+type Connector int
+
+const (
+	UNKNOWN Connector = iota
+  YES
+	NO	
+)	
+
+func toString(c Connector) string {
+	if c == UNKNOWN {
+		return "UNKNOWN"
+	} else if c == YES {
+		return "YES"
+	} else if c == NO {
+		return "NO"
+	}
+	return "ERR"
+}
+
+func (g *Grid) isOneOf(row int, col int, r... rune) bool {
+	for _, t := range r {
+		if g.grid[row][col].r == t {
+			return true
+		}	
 	}
 
 	return false
 }
 
-// Checks if a vertical or horizontal segment is contained
-func (pgn *Polygon) containsSegment(s *Segment) bool {
-	fmt.Printf("Contains segment %d,%d to %d,%d?\n", s.p.x, s.p.y, s.q.x, s.q.y)
-	if s.p.x == s.q.x  { // Process vertical segments
-		for _, r := range pgn.horizSegments {
-			return s.verticalIntersectsHorizontal(r)
-		}
-	} else if s.p.y == s.q.y { // horizontal segments
-		for _, r := range pgn.vertSegments { 
-			return r.verticalIntersectsHorizontal(s)
-		}
+func (g *Grid) fix(c *Cell) bool {
+	row := c.row
+	col := c.col 
+	var top, bottom, left, right Connector
+
+	//top: row-1, col 
+	if row-1 >= 0 && g.isOneOf(row-1, col, 'F', '|', '7') {
+		top = YES
+	} else if row-1 < 0 || g.isOneOf(row-1, col, '#', '-', 'L', 'J') {
+		top = NO
+	} else {
+		top = UNKNOWN
 	}
+
+	//bottom: row+1, col 
+	if row+1 < len(g.grid) && g.isOneOf(row+1, col, 'L', '|', 'J') {
+		bottom = YES
+	} else if row+1 >= len(g.grid) || g.isOneOf(row+1, col, '#', '-', 'F', '7') {
+		bottom = NO
+	} else {
+		bottom = UNKNOWN
+	}
+
+	//left: row, col-1
+	if col-1 >= 0 && g.isOneOf(row, col-1, '-', 'F', 'L') {
+		left = YES
+	} else if col-1 < 0 || g.isOneOf(row, col-1, '#', '|', '7', 'J') {
+		left = NO
+	} else {
+		left = UNKNOWN
+	}
+
+	//right: row, col+1
+	if col+1 < len(g.grid[0]) && g.isOneOf(row, col+1, 'J', '-', '7') {
+		right = YES
+	} else if col+1 >= len(g.grid[0]) || g.isOneOf(row, col+1, '#', '|', 'F', 'L') {
+		right = NO
+	} else {
+		right = UNKNOWN
+	}
+
+	// We can determine the position of a cell if and only if there are 
+	// two clear NOs or two clear YES
+	if (top == YES && bottom == YES) || (left == NO && right == NO) {
+		c.r = '|'
+	}	else if (left == YES && right == YES) || (top == NO && bottom == NO) {
+		c.r = '-'	
+	}	else if (left == YES && bottom == YES) || (top == NO && right == NO) {
+		c.r = '7'
+	}	else if (left == YES && top == YES) || (right == NO && bottom == NO) {
+		c.r = 'J'
+	}	else if (right == YES && bottom == YES) || (left == NO && top == NO) {
+		c.r = 'F'
+	} else if (top == YES && right == YES) || (bottom == NO && left == NO) {
+		c.r = 'L'
+	} else {
+		return false // cannot fix this cell right now
+	}
+
 	return true
 }
 
-// ===
-// BOX
-// ===
-type Box struct {
-	p, q *Point
-}
-
-func (b *Box) area() int {
-	return (util.Abs(b.p.x-b.q.x) + 1) * (util.Abs(b.p.y-b.q.y) + 1)
-}
-
-// =======
-// SEGMENT
-// =======
-type Segment struct {
-	p, q *Point
+type Cell struct {
+	r rune // #, ., |, -, F, 7, L, J
+	row int 
+	col int
 }
 
 
-func (s *Segment) verticalIntersectsHorizontal(r *Segment) bool {
-	if (s.p.x > r.p.x && s.p.x < r.q.x) || 
-		(s.p.x < r.p.x && s.p.x > r.q.x) { // x value is within the segment r
-		if	(s.p.y > r.p.y && s.q.y < r.p.y) || 
-		(s.p.y < r.p.y && s.q.y > r.p.y) { // y values are above and below the segment r
-			fmt.Printf("NO: cuts into horizontal segment %d,%d to %d,%d\n", r.p.x, r.p.y, r.q.x, r.q.y)
-			return false
-		}
+func (c *Cell) cost() int {
+	base := 0
+	if c.r == '|' {
+		base = 2
+	} else if c.r == '-' {
+		base = 3
+	} else if c.r == 'F' {
+		base = 5
+	} else if c.r == '7' {
+		base = 7
+	} else if c.r == 'L' {
+		base = 11
+	} else if c.r == 'J' {
+		base = 13
 	}
-	return true
+
+	return base*(1+c.row+c.col*1000)
 }
 
-// =====
-// POINT
-// =====
-type Point struct {
-	x, y int
+type Queue struct {
+	cells []*Cell// list of Keys in the queue
 }
+
+func (q *Queue) push(c *Cell) {
+	q.cells = append(q.cells, c)
+}
+
+func (q *Queue) pop() (*Cell, bool) {
+	if len(q.cells) == 0 {
+		return nil, false
+	}
+	x := q.cells[0]
+	if len(q.cells) == 1 {
+		q.cells = []*Cell{}
+	} else {
+		q.cells = q.cells[1:]
+	}
+	return x, true
+}
+
