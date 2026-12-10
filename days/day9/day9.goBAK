@@ -2,324 +2,671 @@ package day9
 
 import (
 	"fmt"
-	"strconv"
 	"adventofcode/m/v2/util"
-	"strings"
-	"sort"
 )
 
 func Day9(inputFile string, part int) {
 	if part == 0 {
-		fmt.Printf("Largest area: %d\n", findLargest(inputFile, false))
+		fmt.Printf("Printing cost: %d\n", traceboard(inputFile, false))
 	} else {
-		fmt.Printf("Largest area: %d\n", findLargest(inputFile, true))
+		fmt.Printf("Placeholder: %d\n", traceboard(inputFile, true))
 	}
 }
 
-var MAX int // Tracks the largest X-index
-func findLargest(inputFile string, areaContained bool) int {
+func traceboard(inputFile string, fullFix bool) int {
 	ls := util.LineScanner(inputFile)
 	line, ok := util.Read(ls)
+	
+	g := &Grid{make(map[int]map[int]*Cell), &Queue{[]*Cell{}}}
 
-	pts := []*Point{}
+	// Parse into grid
+	row := 0
 	for ok {
-		parts := strings.Split(line, ",")
-		x, _ := strconv.Atoi(parts[0])
-		y, _ := strconv.Atoi(parts[1])
-		if x > MAX {
-			MAX = x
+		for col, r := range line {
+			c := &Cell{r, row, col, nil}
+			
+			if _, ok := g.grid[row]; !ok {
+				g.grid[row] = make(map[int]*Cell)
+			}
+
+			g.grid[row][col] = c
+
+			if c.r == '.' {
+				g.queue.push(c)
+			}
 		}
-		pts = append(pts, &Point{x, y})
+
+		row++
 		line, ok = util.Read(ls)
 	}
-	
-	// We take the corner point between segment pts[0]-pts[1] and pts[1]-pts[2]; flood from there
-	p := &Point{pts[1].x, pts[1].y}
-	if pts[0].x == pts[1].x { // first segment is vertical
-		if pts[2].y > pts[1].y { 
-			// |
-			// | .
-			// -----
-			p.x++
-			p.y--
+	//g.print()
+
+	// Fix obvious cells
+	g.fixGrid()
+	g.print()
+
+	// Start by defining options for all traces
+	// and elminiating non-viable options
+	complete := g
+	if fullFix {
+		g.fixGridOptions()
+		//g.print()
+
+		//fmt.Println("BEFORE")
+		_, complete = g.fixWithBacktracking() 
+		//fmt.Println("AFTER")
+	}
+
+	return complete.calculateCost()
+}
+
+
+func (g *Grid) fixWithBacktracking() (bool, *Grid) {
+	// find the next cell in the path, try the options  
+	ng := g.deepCopy()
+	validPath, c := ng.walk(ng.grid[0][0], BOTTOM)
+	if !validPath {
+		return false, nil
+	} else if validPath && c == ng.grid[0][0] {
+		return true, ng // we reached start
+	}
+
+	for _, chc := range c.options.all {
+		//fmt.Printf("Choosing (%d,%d)=%s\n",c.row,c.col,string(chc))
+		ng.grid[c.row][c.col].r = chc
+		ng.grid[c.row][c.col].options = nil
+		if !ng.fixGridOptions() { // break early if we figure out the options are invalid
+			ng = g.deepCopy()
+			continue
+		}
+		if !ng.flood() { // if this option caused us to introduce a cycle, choose a different one
+			ng = g.deepCopy()
+			continue
+		}
+
+		if ok, completeGrid := ng.fixWithBacktracking(); ok {
+			//fmt.Println("SUCCESS")
+			//ng.print()
+			return true, completeGrid
 		} else {
-			//     |
-			//   . |
-			// -----
-			p.x--
-			p.y--
-		}
-	} else { // first segment is horizontal
-			// -----
-			//   . |
-			//     |
-		if pts[2].y > pts[1].y {
-			p.x--
-			p.y++
-		} else {
-			// -----
-			// | .
-			// |
-			p.x++
-			p.y++
+			// backtrack
+			//ng.print()
+			ng = g.deepCopy()
 		}
 	}
-	fmt.Printf("FLOOD FROM %d,%d\n", p.x, p.y)
-		
-	pgn, boxes := uncontained(pts)
-	if areaContained {
-		pgn.flood(p)
-		return pgn.maxContained(boxes)
-	} 
-		
-	return boxes[0].area()
+	// if we reach here, then we didn't find a valid choice and must backtrack
+	return false, nil
 }
 
-// Returns the polygon and all boxes in a sorted list, by descending area
-func uncontained(pts []*Point) (*Polygon, []*Box) {
-	pgn := makePolygon(pts)
-	boxes := []*Box{}
-	max := 0
-	for i := 0; i < len(pts); i++ {
-		for j := 0; j < len(pts); j++ {
-			if i == j {
-				continue
-			}
-			b := &Box{pts[i],pts[j]}
-			boxes = append(boxes, b)
-			if b.area() > max {
-				max = b.area() 
+func (g *Grid) valid() bool {
+	visits := make(map[int]map[int]int)
+	for i := 0; i < len(g.grid); i++ {
+		if _, ok := visits[i]; !ok {
+			visits[i] = make(map[int]int)
+		}
+		for j := 0; j < len(g.grid[i]); j++ {
+			visits[i][j] = 0
+
+			if g.grid[i][j].r == '#' {
+				visits[i][j] = 1
 			}
 		}
 	}
 
-	sort.Slice(boxes, func(i, j int) bool {
-		return boxes[i].area() > boxes[j].area()
-	})
+	const TOP = 0
+	const BOTTOM = 1 
+	const LEFT = 2 
+	const RIGHT = 3 
 
-	return pgn, boxes
-}
+	start := g.grid[0][0]
+	curr := start
+	enteredFrom := BOTTOM
+	for true { // walk from Start until we've visited all cells and are back at start
+		//fmt.Printf("Visit: %d,%d (%s)\n", curr.row, curr.col, string(curr.r))
+		visits[curr.row][curr.col]++
 
-// =======
-// POLYGON 
-// =======
-type Polygon struct {
-	vertSegments []*Segment
-	horizSegments []*Segment
-	memo map[int]map[int]bool 
-}
+		// start is the only node we can visit twice
+		if visits[curr.row][curr.col] > 1 && curr != start {
+			return false
+		} else if visits[curr.row][curr.col] == 2 && curr == start {
+			break // we still need to verify all nodes have been visited
+		}
 
-func makePolygon(pts []*Point) *Polygon {
-	vertSegments := []*Segment{}
-	horizSegments := []*Segment{}
-	for i := 0; i < len(pts)-1; i++ {
-		if pts[i].x == pts[i+1].x { // Vertical segment, matching x
-			vertSegments = append(vertSegments, &Segment{pts[i], pts[i+1]})
-		} else {
-			horizSegments = append(horizSegments, &Segment{pts[i], pts[i+1]})
+		if curr.r == '-'  && enteredFrom == LEFT {
+			curr = g.grid[curr.row][curr.col+1]
+			enteredFrom = LEFT
+		} else if curr.r == '-'  && enteredFrom == RIGHT {
+			curr = g.grid[curr.row][curr.col-1]
+			enteredFrom = RIGHT
+		} else if curr.r == '|' && enteredFrom == TOP {
+			curr = g.grid[curr.row+1][curr.col]
+			enteredFrom = TOP
+		} else if curr.r == '|' && enteredFrom == BOTTOM {
+			curr = g.grid[curr.row-1][curr.col]
+			enteredFrom = BOTTOM
+		} else if curr.r == 'F' && enteredFrom == RIGHT {
+			curr = g.grid[curr.row+1][curr.col]
+			enteredFrom = TOP
+		} else if curr.r == 'F' && enteredFrom == BOTTOM {
+			curr = g.grid[curr.row][curr.col+1]
+			enteredFrom = LEFT
+		} else if curr.r == 'L' && enteredFrom == TOP {
+			curr = g.grid[curr.row][curr.col+1]
+			enteredFrom = LEFT
+		} else if curr.r == 'L' && enteredFrom == RIGHT {
+			curr = g.grid[curr.row-1][curr.col]
+			enteredFrom = BOTTOM
+		} else if curr.r == 'J' && enteredFrom == TOP {
+			curr = g.grid[curr.row][curr.col-1]
+			enteredFrom = RIGHT
+		} else if curr.r == 'J' && enteredFrom == LEFT {
+			curr = g.grid[curr.row-1][curr.col]
+			enteredFrom = BOTTOM
+		} else if curr.r == '7' && enteredFrom == BOTTOM {
+			curr = g.grid[curr.row][curr.col-1]
+			enteredFrom = RIGHT
+		} else if curr.r == '7' && enteredFrom == LEFT {
+			curr = g.grid[curr.row+1][curr.col]
+			enteredFrom = TOP
 		}
 	}
 
-	if pts[len(pts)-1].x == pts[0].x { // Vertical segment, matching x
-		vertSegments = append(vertSegments, &Segment{pts[len(pts)-1], pts[0]})
-	} else {
-		horizSegments = append(horizSegments, &Segment{pts[len(pts)-1], pts[0]})
-	}
-	
-	return &Polygon{
-		vertSegments: vertSegments, 
-		horizSegments: horizSegments, 
-		memo: make(map[int]map[int]bool),
-	}
-}
-
-// Floods from point p which we know to be inside the polygon
-// This updates the memo map of the polygon until it contains all points
-// both inside and on the edge of the polygon
-func (pgn *Polygon) flood(p *Point) {
-	// We check every neighbour of p. 
-	// If it's on a border, we add it and stop. If it's not on a border, we add it
-	// and flood from there.
-	for i := -1; i <= 1; i++ {
-		for j := -1; j <= 1; j++ {
-			if i == 0 && j == 0 {
-				continue
-			}
-			q := &Point{p.x+i, p.y+j}
-			if pgn.onBorder(q) {
-				pgn.memorize(q)
-			} else {
-				alreadyPresent := pgn.memorize(q)
-				if !alreadyPresent {
-					pgn.flood(q)
+	//fmt.Println("Reached here")
+	for i := 0; i < len(visits); i++ {
+		for j := 0; j < len(visits[i]); j++ {
+			if i == 0 && j == 0 && visits[i][j] != 2 {
+				//fmt.Println("hmm why not")
+				return false 
+			} else if visits[i][j] != 1  {
+				//fmt.Println("Problem")
+				//fmt.Println(i,j,visits[i][j])
+				if i == 0 && j == 0 {
+					//fmt.Println("not a problem")
+					continue
+				} else {
+					//fmt.Println(i,j)
+					return false
 				}
 			}
 		}
 	}
 
+	return true
+} 
+
+// false if flooding the grid detects a cycle somewhere
+func (g *Grid) flood() bool {
+	for i := 0; i < len(g.grid); i++ {
+		for j := 0; j < len(g.grid[i]); j++ {
+			cell := g.grid[i][j]
+			if cell.r == '.' && cell.r == '#' {
+				continue 
+			} else if cell.r == 'F'	 || cell.r == '|' || cell.r == '7' {
+				if ok, _ := g.walk(cell, BOTTOM); !ok {
+					return false
+				}
+			} else if cell.r == 'J' || cell.r == 'L' {
+				if ok, _ := g.walk(cell, TOP); !ok {
+					return false
+				}
+			} else if cell.r == '-' {
+				if ok, _ := g.walk(cell, LEFT); !ok {
+					return false
+				}
+			}
+		}
+	}
+
+	return true
+}
+
+const TOP = 0
+const BOTTOM = 1 
+const LEFT = 2 
+const RIGHT = 3 
+
+// Returns true,c if the path is still valid and
+// c is either the starting cell at 0,0 or the first broken cell
+// Returns false, nil if we've found a cycle
+func (g *Grid) walk(start *Cell, enteredFrom int) (bool, *Cell) {
+	visits := make(map[int]map[int]int)
+	for i := 0; i < len(g.grid); i++ {
+		if _, ok := visits[i]; !ok {
+			visits[i] = make(map[int]int)
+		}
+		for j := 0; j < len(g.grid[i]); j++ {
+			visits[i][j] = 0
+
+			if g.grid[i][j].r == '#' {
+				visits[i][j] = 1
+			}
+		}
+	}
+
+	curr := start
+	for true { // walk from Start until we've visited all cells and are back at start
+		//fmt.Printf("Visit: %d,%d (%s)\n", curr.row, curr.col, string(curr.r))
+		visits[curr.row][curr.col]++
+
+		// start is the only node we can visit twice
+		if visits[curr.row][curr.col] > 1 && curr != start {
+			return false, nil
+		} else if visits[curr.row][curr.col] == 2 && curr == start {
+			break // we still need to verify all nodes have been visited
+		}
+
+		if curr.r == '.' {
+			return true, curr // Found first broken cell
+		} else if curr.r == '-'  && enteredFrom == LEFT {
+			curr = g.grid[curr.row][curr.col+1]
+			enteredFrom = LEFT
+		} else if curr.r == '-'  && enteredFrom == RIGHT {
+			curr = g.grid[curr.row][curr.col-1]
+			enteredFrom = RIGHT
+		} else if curr.r == '|' && enteredFrom == TOP {
+			curr = g.grid[curr.row+1][curr.col]
+			enteredFrom = TOP
+		} else if curr.r == '|' && enteredFrom == BOTTOM {
+			curr = g.grid[curr.row-1][curr.col]
+			enteredFrom = BOTTOM
+		} else if curr.r == 'F' && enteredFrom == RIGHT {
+			curr = g.grid[curr.row+1][curr.col]
+			enteredFrom = TOP
+		} else if curr.r == 'F' && enteredFrom == BOTTOM {
+			curr = g.grid[curr.row][curr.col+1]
+			enteredFrom = LEFT
+		} else if curr.r == 'L' && enteredFrom == TOP {
+			curr = g.grid[curr.row][curr.col+1]
+			enteredFrom = LEFT
+		} else if curr.r == 'L' && enteredFrom == RIGHT {
+			curr = g.grid[curr.row-1][curr.col]
+			enteredFrom = BOTTOM
+		} else if curr.r == 'J' && enteredFrom == TOP {
+			curr = g.grid[curr.row][curr.col-1]
+			enteredFrom = RIGHT
+		} else if curr.r == 'J' && enteredFrom == LEFT {
+			curr = g.grid[curr.row-1][curr.col]
+			enteredFrom = BOTTOM
+		} else if curr.r == '7' && enteredFrom == BOTTOM {
+			curr = g.grid[curr.row][curr.col-1]
+			enteredFrom = RIGHT
+		} else if curr.r == '7' && enteredFrom == LEFT {
+			curr = g.grid[curr.row+1][curr.col]
+			enteredFrom = TOP
+		}
+	}
+
+	// We finished visiting all nodes, validate that we have a full cycle
+	for i := 0; i < len(visits); i++ {
+		for j := 0; j < len(visits[i]); j++ {
+			if i == start.row && j == start.col && visits[i][j] != 2 {
+				//fmt.Println("hmm why not")
+				return false, nil
+			} else if visits[i][j] != 1  {
+				//fmt.Println("Problem")
+				//fmt.Println(i,j,visits[i][j])
+				if i == start.row && j == start.col {
+					//fmt.Println("not a problem")
+					continue
+				} else {
+					//fmt.Println(i,j)
+					return false, nil
+				}
+			}
+		}
+	}
+
+	return true, curr
+}
+
+func (g *Grid) fixGrid() {
+	N := len(g.queue.cells)
+	i := 0
+	for true {
+		if c, ok := g.queue.pop(); ok {
+			if !g.fix(c) {
+				g.queue.push(c)
+			}
+		}
+
+		if i == N && N == len(g.queue.cells) {
+			break
+		} else if i == N {
+			i = 0
+			N = len(g.queue.cells)
+		}
+		i++
+	}
+}
+
+func (g *Grid) fixGridOptions() bool {
+	N := len(g.queue.cells)
+	i := 0
+	for true {
+		if c, ok := g.queue.pop(); ok {
+			if !g.fixOptions(c) { // no update
+				g.queue.push(c) 
+			} else { // options updated, check length
+				if len(c.options.all) == 1 { // only 1 option, update and don't push to queue
+					c.r = c.options.all[0]
+					c.options = nil
+				} else if len(c.options.all) == 0 {
+					return false // if any cell has 0 options, the grid has become invalid
+				} else {
+					g.queue.push(c)
+				}
+			}
+		}
+
+		if len(g.queue.cells) == 0 || (i == N && N == len(g.queue.cells))  {
+			break
+		} else if i == N {
+			i = 0
+			N = len(g.queue.cells)
+		}
+		i++
+	}
+
+	return true
+}
+
+type Grid struct {
+	grid map[int]map[int]*Cell
+	queue *Queue
+}
+
+func (g *Grid) deepCopy() *Grid {
+	ng := &Grid{make(map[int]map[int]*Cell), &Queue{[]*Cell{}}}
+
+	for i := 0; i < len(g.grid); i++ {
+		for j := 0; j < len(g.grid[i]); j++ {
+			if _, ok := ng.grid[i]; !ok {
+				ng.grid[i] = make(map[int]*Cell)
+			}
+			ng.grid[i][j] = g.grid[i][j].deepCopy()
+		}
+	}
+
+	nq := &Queue{[]*Cell{}}
+	for i := 0; i < len(g.queue.cells); i++ {
+		cell := g.queue.cells[i]
+		nq.cells = append(nq.cells, ng.grid[cell.row][cell.col])
+	}
+
+	ng.queue = nq
+
+	return ng
+}
+
+// = True if value for c could be determined
+func (g *Grid) fix(c *Cell) bool {
+	row := c.row
+	col := c.col 
+	top, bottom, left, right := neighbours(row, g, col)
+
+	// We can determine the position of a cell if and only if there are 
+	// two clear NOs or two clear YES
+	if (top == YES && bottom == YES) || (left == NO && right == NO) {
+		c.r = '|'
+	}	else if (left == YES && right == YES) || (top == NO && bottom == NO) {
+		c.r = '-'	
+	}	else if (left == YES && bottom == YES) || (top == NO && right == NO) {
+		c.r = '7'
+	}	else if (left == YES && top == YES) || (right == NO && bottom == NO) {
+		c.r = 'J'
+	}	else if (right == YES && bottom == YES) || (left == NO && top == NO) {
+		c.r = 'F'
+	} else if (top == YES && right == YES) || (bottom == NO && left == NO) {
+		c.r = 'L'
+	} else {
+		return false // cannot fix this cell right now
+	}
+
+	return true
+}
+
+func neighbours(row int, g *Grid, col int) (Connector, Connector, Connector, Connector) {
+	var top, bottom, left, right Connector
+	if row-1 >= 0 && g.isOneOf(row-1, col, 'F', '|', '7') {
+		top = YES
+	} else if row-1 < 0 || g.isOneOf(row-1, col, '#', '-', 'L', 'J') {
+		top = NO
+	} else {
+		top = UNKNOWN
+	}
+
+	if row+1 < len(g.grid) && g.isOneOf(row+1, col, 'L', '|', 'J') {
+		bottom = YES
+	} else if row+1 >= len(g.grid) || g.isOneOf(row+1, col, '#', '-', 'F', '7') {
+		bottom = NO
+	} else {
+		bottom = UNKNOWN
+	}
+
+	if col-1 >= 0 && g.isOneOf(row, col-1, '-', 'F', 'L') {
+		left = YES
+	} else if col-1 < 0 || g.isOneOf(row, col-1, '#', '|', '7', 'J') {
+		left = NO
+	} else {
+		left = UNKNOWN
+	}
+
+	if col+1 < len(g.grid[0]) && g.isOneOf(row, col+1, 'J', '-', '7') {
+		right = YES
+	} else if col+1 >= len(g.grid[0]) || g.isOneOf(row, col+1, '#', '|', 'F', 'L') {
+		right = NO
+	} else {
+		right = UNKNOWN
+	}
+	return top, bottom, left, right
+}
+
+// true if options were updated
+func (g *Grid) fixOptions(c *Cell) bool {
+	row := c.row
+	col := c.col 
+	top, bottom, left, right := neighbours(row, g, col)
+
+	if c.options == nil {
+		c.options = &Options{[]rune{'|', '-', 'F', 'J', 'L', '7'}}
+	}
+
+	before := len(c.options.all)
+	if top == YES { // excludes all that don't connect top
+		c.options.exclude('-')
+		c.options.exclude('F')
+		c.options.exclude('7')
+	} else if top == NO {
+		c.options.exclude('|')
+		c.options.exclude('J')
+		c.options.exclude('L')
+	}
+
+	if bottom == YES { // excludes all that don't connect bottom 
+		c.options.exclude('-')
+		c.options.exclude('J')
+		c.options.exclude('L')
+	} else if bottom == NO {
+		c.options.exclude('|')
+		c.options.exclude('7')
+		c.options.exclude('F')
+	}
+
+	if left == YES {  // excludes all that don't connect left
+		c.options.exclude('|')
+		c.options.exclude('F')
+		c.options.exclude('L')
+	} else if left == NO { // exclude all that would connect left
+		c.options.exclude('-')
+		c.options.exclude('7')
+		c.options.exclude('J')
+	}
+
+	if right == YES { // excludes all that don't connect right
+		c.options.exclude('|')
+		c.options.exclude('J')
+		c.options.exclude('7')
+	} else if right == NO {
+		c.options.exclude('-')
+		c.options.exclude('F')
+		c.options.exclude('L')
+	}
+
+	after := len(c.options.all)
+	return before != after
+}
+
+func (g *Grid) calculateCost() int {
+	cost := 0
+	for i := 0; i < len(g.grid); i++ {
+		for j := 0; j < len(g.grid[i]); j++ {
+			cost += g.grid[i][j].cost()
+		}
+	}
+
+	return cost
+}
+
+func (g *Grid) print() {
+//	for i := 0; i < len(g.grid); i++ {
+//		for j := 0; j < len(g.grid[i]); j++ {
+//			if g.grid[i][j].r == '.' {
+//				fmt.Printf("Options: %d,%d: ", i,j)
+//				if g.grid[i][j].options == nil {
+//					fmt.Printf("nil\n")
+//				} else {
+//					for _, r := range g.grid[i][j].options.all {
+//						fmt.Printf("%s ", string(r))
+//					}
+//					fmt.Printf("\n")
+//					}
+//				}
+//		}
+//		fmt.Printf("\n")
+//	}
+
+	for i := 0; i < len(g.grid); i++ {
+		for j := 0; j < len(g.grid[i]); j++ {
+			fmt.Printf("%s", string(g.grid[i][j].r))
+		}
+		fmt.Printf("\n")
+	}
+
+	fmt.Println()
 	return
 }
 
-// ..............
-// .......#XXX#..
-// .......X...X..
-// ..#XXXX#...X..
-// ..X........X..
-// ..#XXXXXX#.X..
-// .........X.X..
-// .........#X#..
-// ..............
-func (pgn *Polygon) maxContained(boxes []*Box) int {
-	for i, b := range boxes { // This is sorted in descending order
-		 fmt.Printf("%d/%d\n", i, len(boxes))
-		 if pgn.containsBox(b.p, b.q) {
-			 return b.area() // Break on the first box that is contained because the list is sorted
-		 }
-	}
-	return -1
-}
-
-func (pgn *Polygon) containsBox(p *Point, q *Point) bool {
-  // We simply check if any point on the box border lies 
-	// outside the polygon
-	a := &Point{p.x, p.y}
-	b := &Point{p.x, q.y}
-	c := &Point{q.x, p.y}
-	d := &Point{q.x, q.y}
-
-	if !pgn.containsSegment(&Segment{a,b}) || 
-	!pgn.containsSegment(&Segment{b,c}) || 
-	!pgn.containsSegment(&Segment{c,d}) || 
-	!pgn.containsSegment(&Segment{d,a}) {
-		return false
-	} 
-
-	return true
-}
-
-func (pgn *Polygon) onBorder(p *Point) bool {
-	for _, s := range pgn.horizSegments { // y is fixed
-		if p.y == s.p.y && ((p.x >= s.p.x && p.x <= s.q.x) || (p.x <= s.p.x && p.x >= s.q.x)) {
+func (g *Grid) isOneOf(row int, col int, r... rune) bool {
+	for _, t := range r {
+		if g.grid[row][col].r == t {
 			return true
-		}
-	} 
-
-	for _, s := range pgn.vertSegments {  // x is fixed
-		if p.x == s.p.x && ((p.y >= s.p.y && p.y <= s.q.y) || (p.y <= s.p.y && p.y >= s.q.y)) {
-			return true
-		}
+		}	
 	}
 
 	return false
 }
 
-// Checks if a vertical or horizontal segment is contained
-func (pgn *Polygon) containsSegment(s *Segment) bool {
-	if s.p.x == s.q.x  { // Process vertical segments
-		startY := s.p.y
-		endY := s.q.y
-		if s.p.y > s.q.y {
-			startY = s.q.y
-			endY = s.p.y
-		}
-		for y := startY; y <= endY; y++ {
-			if !pgn.contains(&Point{s.p.x,y}) {
-				return false
-			}
-		}
-	} else { // horizontal segments
-		startX := s.p.x 
-		endX := s.q.x
-		if s.p.x > s.q.x {
-			startX = s.q.x
-			endX = s.p.x
-		}
-		for x := startX; x <= endX; x++ {
-			if !pgn.contains(&Point{x,s.p.y}) {
-				return false
-			}
-		}
-	}
-	return true
+type Options struct {
+	all []rune
 }
 
-// true if p is inside the polygon bounded by pts
-func (pgn *Polygon) contains(p *Point) bool {
-	if _, ok := pgn.memo[p.x]; ok {
-		if _, ok := pgn.memo[p.x][p.y]; ok {
-			return true
+func (o *Options) add(r rune) {
+	o.all = append(o.all, r)
+}
+
+func (o *Options) exclude(r rune) {
+	new := []rune{}
+
+	for i := 0; i < len(o.all); i++ {
+		if o.all[i] != r {
+			new = append(new, o.all[i])
 		} 
 	}
 
-	return false
+	o.all = new
 }
 
-func (pgn *Polygon) memorize(p *Point) bool {
-	if _, ok := pgn.memo[p.x]; !ok {
-		pgn.memo[p.x] = make(map[int]bool)
+
+// ================= CONNECTOR ENUM =================
+type Connector int
+
+const (
+	UNKNOWN Connector = iota
+  YES
+	NO	
+)	
+
+func toString(c Connector) string {
+	if c == UNKNOWN {
+		return "UNKNOWN"
+	} else if c == YES {
+		return "YES"
+	} else if c == NO {
+		return "NO"
 	}
-
-	if _, ok := pgn.memo[p.x][p.y]; !ok {
-			pgn.memo[p.x][p.y] = true
-			return false
-		}
-	return true
+	return "ERR"
+}
+// ================ CELL ==================
+type Cell struct {
+	r rune // #, ., |, -, F, 7, L, J
+	row int 
+	col int
+	options *Options // potential values for r
 }
 
-// ===
-// BOX
-// ===
-type Box struct {
-	p, q *Point
-}
+func (c *Cell) deepCopy() *Cell {
+	nc := &Cell{c.r, c.row, c.col, &Options{[]rune{}}}
 
-func (b *Box) area() int {
-	return (util.Abs(b.p.x-b.q.x) + 1) * (util.Abs(b.p.y-b.q.y) + 1)
-}
-
-// =======
-// SEGMENT
-// =======
-type Segment struct {
-	p, q *Point
-}
-
-func (s *Segment) onSegment(p *Point) bool {
-	if s.p.x == s.q.x && p.x == s.p.x { // Vertical segment, matching x
-		from := s.p.y
-		to := s.q.y
-		if from > to {
-			from = s.q.y
-			to = s.p.y
-		}
-
-		for y := from; y <= to; y++ {
-			if p.y == y {
-				return true
-			}
+	if c.options == nil {
+		nc.options = nil
+	} else {
+		for _, o := range c.options.all {
+			nc.options.all = append(nc.options.all, o)
 		}
 	}
 	
-	if s.p.y == s.q.y && p.y == s.p.y { // Horizontal segment, matching y
-		from := s.p.x
-		to := s.q.x
-		if from > to {
-			from = s.q.x
-			to = s.p.x
-		}
 
-		for x := from; x <= to; x++ {
-			if p.x == x {
-				return true
-			}
-		}
+	return nc
+}
+
+func (c *Cell) cost() int {
+	base := 0
+	if c.r == '|' {
+		base = 2
+	} else if c.r == '-' {
+		base = 3
+	} else if c.r == 'F' {
+		base = 5
+	} else if c.r == '7' {
+		base = 7
+	} else if c.r == 'L' {
+		base = 11
+	} else if c.r == 'J' {
+		base = 13
 	}
-	return false
+
+	return base*(1+c.row+c.col*1000)
 }
 
-// =====
-// POINT
-// =====
-type Point struct {
-	x, y int
+// =============== QUEUE ==================
+type Queue struct {
+	cells []*Cell// list of Keys in the queue
 }
+
+func (q *Queue) push(c *Cell) {
+	q.cells = append(q.cells, c)
+}
+
+func (q *Queue) pop() (*Cell, bool) {
+	if len(q.cells) == 0 {
+		return nil, false
+	}
+	x := q.cells[0]
+	if len(q.cells) == 1 {
+		q.cells = []*Cell{}
+	} else {
+		q.cells = q.cells[1:]
+	}
+	return x, true
+}
+
