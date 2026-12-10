@@ -2,6 +2,7 @@ package day9
 
 import (
 	"fmt"
+	"sort"
 	"bufio"
 	"adventofcode/m/v2/util"
 )
@@ -25,10 +26,9 @@ func traceboard(inputFile string, fullFix bool) int {
 
 	if fullFix {
 		g.updateOptions(g.queue) 
-		if !g.fixGrid() { 
-			fmt.Println("Something went wrong")
-			return 0
-		}
+		// Fix grid finds pools of broken cells and deals with them one by one.
+		// If there is only one candidate solution for a pool, we use it, otherwise continue looking for a pool with only 1 candidate solution
+		g.fixGrid()
 	}
 
 	g.print()
@@ -37,13 +37,47 @@ func traceboard(inputFile string, fullFix bool) int {
 
 func (g *Grid) fixGrid() bool {
 	pools := g.poolBrokenCells() // We work on a single connected union of . at once
+	sort.SliceStable(pools, func(i, j int) bool {
+	  return len(pools[i].cells) < len(pools[j].cells)
+	})
 
-	success := true
-	for _, p := range pools {
-		success = success && g.fixSubGrid(p)
+	i := 0
+	for true {
+		if len(pools) == 0 {
+			break
+		}
+		
+		// Prepare a matrix to persist the solution
+		solution := make(map[int]map[int]rune)
+		for _, cell := range pools[i].cells {
+			if _, ok := solution[cell.row]; !ok {
+				solution[cell.row] = make(map[int]rune)
+			}
+
+			solution[cell.row][cell.col] = '.'
+		}
+
+		solvable, singleSolution := g.fixSubGrid(pools[i], solution)
+
+		if !solvable {
+			fmt.Println("This is a problem")
+			panic("ouch")
+		}
+
+		if singleSolution {
+			// this pool has been solved, remove it
+			g.commit(solution)
+			pools = append(pools[:i], pools[i+1:]...)
+			i--
+		}
+
+		// continue cycling
+		i++ 
+		if i >= len(pools) {
+			i = 0 
+		}
 	}
-
-	return success
+	return true	
 }
 
 func (g *Grid) commit(solution map[int]map[int]rune) {
@@ -102,16 +136,19 @@ func (g *Grid) addRecursively(zone *Queue, c *Cell, visits map[int]map[int]int) 
 	}
 }
 
-func (g *Grid) fixSubGrid(q *Queue) bool {
+func (g *Grid) fixSubGrid(q *Queue, solution map[int]map[int]rune) (bool, bool) {
 	if !g.valid() {
-		return false 
+		return false, false
 	}
 
 	c, ok := q.pop()
 	if !ok {
-		return true
+		return true, true
 	}
 
+	defer q.push(c)
+
+	count := 0
 	for _, chc := range c.options.all {
 		// STORE STATE
 		savedR := g.grid[c.row][c.col].r
@@ -120,14 +157,39 @@ func (g *Grid) fixSubGrid(q *Queue) bool {
 		g.grid[c.row][c.col].r = chc // A chage we can easily revert
 		g.grid[c.row][c.col].options = nil // A change we can easily revert
 		states, validOptions := g.updateOptions(q);
+		if !validOptions {
+			g.undo(states, c, savedR, savedOptions, q)
+			continue
+		}
 
-		if !validOptions || !g.fixSubGrid(q) {
+		solvable, singleSolution := g.fixSubGrid(q, solution)
+		if !solvable  {
 			g.undo(states, c, savedR, savedOptions, q)	
+		} else if solvable && !singleSolution {
+			g.undo(states, c, savedR, savedOptions, q)	
+			return true, false
 		} else {
-			return true
+			count++
+			if count > 1 {
+				g.undo(states, c, savedR, savedOptions, q)	
+				return true, false
+			} else {
+				solution[c.row][c.col] = g.grid[c.row][c.col].r
+				for cell, state := range states {
+					if state.mustBeRequeued { // mustBeRequeued means we fixed the value of this cell
+						solution[cell.row][cell.col] = cell.r
+					}
+				}
+				g.undo(states, c, savedR, savedOptions, q)	
+			}
 		}
 	}
-	return false
+	 
+	if count == 1 {
+		return true, true
+	}
+	 
+	return false, false 
 }
 
 func (g *Grid) undo(states map[*Cell]*State, c *Cell, savedR rune, savedOptions *Options, q *Queue) {
@@ -183,12 +245,10 @@ func (g *Grid) valid() bool {
 }
  
 func (g *Grid) walk(start *Cell, enteredFrom int, visits map[int]map[int]int) (*Cell, int) {
-	//fmt.Println("START ", start.row, start.col, string(start.r))
 	length := 1
 	curr := start
 
 	for true { // walk from Start until we've visited all cells and are back at start
-		//fmt.Printf("Visit: %d,%d (%s)\n", curr.row, curr.col, string(curr.r))
 		visits[curr.row][curr.col]++
 
 		// start is the only node we can visit twice
@@ -520,16 +580,6 @@ const (
 	NO	
 )	
 
-func toString(c Connector) string {
-	if c == UNKNOWN {
-		return "UNKNOWN"
-	} else if c == YES {
-		return "YES"
-	} else if c == NO {
-		return "NO"
-	}
-	return "ERR"
-}
 // ================ CELL ==================
 type Cell struct {
 	r rune // #, ., |, -, F, 7, L, J
@@ -560,10 +610,6 @@ func (c *Cell) cost() int {
 // ============= CELL OPTIONS =======================
 type Options struct {
 	all []rune
-}
-
-func (o *Options) add(r rune) {
-	o.all = append(o.all, r)
 }
 
 func (o *Options) exclude(r rune) {
